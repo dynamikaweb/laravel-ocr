@@ -127,6 +127,42 @@ class LeitorDePdfTest extends TestCase
         $this->assertSame(OrigemDoTexto::OCR, $pagina->origem);
     }
 
+    public function test_digitalizada_com_cabecalho_em_texto_passa_pelo_ocr(): void
+    {
+        $pagina = $this->ler([self::TEXTO], ['pdfimages' => $this->imagens([[1, 'image', 120, 103, 134], [1, 'image', 1240, 1754, 184]]), 'tesseract' => $this->tabela([[self::TEXTO, 95], ['Nomeia a servidora aprovada em concurso', 95]])])->paginas[0];
+
+        $this->assertSame(OrigemDoTexto::OCR, $pagina->origem);
+        $this->assertStringContainsString('Nomeia a servidora', $pagina->texto);
+        $this->assertCount(1, $this->comandos('pdfimages'));
+    }
+
+    public function test_imagem_grande_so_conta_na_pagina_dela_e_em_tiras_soma(): void
+    {
+        $leitura = $this->ler([self::TEXTO, self::TEXTO], ['pdfimages' => $this->imagens([[2, 'stencil', 1240, 600, 184], [2, 'stencil', 1240, 600, 184]]), 'tesseract' => $this->tabela([[str_repeat(self::TEXTO, 2), 95]])]);
+
+        $this->assertSame([2], array_column($leitura->lidasPorMaquina(), 'numero'));
+    }
+
+    public function test_brasao_mascara_e_pagina_cheia_de_texto_nao_pedem_ocr(): void
+    {
+        $this->ler([self::TEXTO, self::TEXTO, str_repeat(self::TEXTO, 20)], ['pdfimages' => $this->imagens([[1, 'image', 120, 103, 134], [2, 'smask', 1240, 1754, 150], [3, 'image', 1240, 1754, 150]])]);
+
+        $this->assertSame([], $this->comandos('tesseract'));
+    }
+
+    public function test_foto_grande_sem_texto_a_mais_mantem_o_texto_do_pdf(): void
+    {
+        $pagina = $this->ler([self::TEXTO], ['pdfimages' => $this->imagens([[1, 'image', 1240, 1754, 150]]), 'tesseract' => $this->tabela([[self::TEXTO . ' Ilha', 95]])])->paginas[0];
+
+        $this->assertSame([self::TEXTO, OrigemDoTexto::PDF, null], [$pagina->texto, $pagina->origem, $pagina->motivo]);
+    }
+
+    public function test_sem_o_pdfimages_vale_o_texto(): void
+    {
+        $this->assertSame(self::TEXTO, $this->ler([self::TEXTO], ['pdfimages' => Process::result(exitCode: 127)])->texto());
+        $this->assertSame([], $this->comandos('tesseract'));
+    }
+
     public function test_sem_tesseract_le_o_que_da_e_diz_o_que_faltou(): void
     {
         $leitura = $this->ler([self::TEXTO, ''], ['--list-langs' => Process::result(exitCode: 127)]);
@@ -240,6 +276,7 @@ class LeitorDePdfTest extends TestCase
             'pdfinfo' => implode("\n", array_map(fn (int $i) => sprintf('Page %4d size:  %s pts', $i + 1, $medidas[$i]), array_keys($medidas))),
             'pdftotext' => implode("\f", $textos) . "\f",
             'pdftoppm' => 'imagem',
+            'pdfimages' => $this->imagens([]),
             '--list-langs' => "List of available languages (3):\neng\nosd\npor\n",
             'tesseract' => $this->tabela([['Texto', 90]]),
         ];
@@ -263,6 +300,18 @@ class LeitorDePdfTest extends TestCase
     private function depoisDe(string $opcao, array $comando): string
     {
         return $comando[array_search($opcao, $comando, true) + 1];
+    }
+
+    /** @param list<array{int, string, int, int, int}> $imagens */
+    private function imagens(array $imagens): string
+    {
+        $linhas = ['page   num  type   width height color comp bpc  enc interp  object ID x-ppi y-ppi size ratio', str_repeat('-', 92)];
+
+        foreach ($imagens as $i => [$pagina, $tipo, $largura, $altura, $pontos]) {
+            $linhas[] = sprintf('%4d %5d %-7s %5d %5d  icc     3   8  jpeg   no       %3d  0 %5d %5d  179K 2.8%%', $pagina, $i, $tipo, $largura, $altura, 100 + $i, $pontos, $pontos);
+        }
+
+        return implode("\n", $linhas) . "\n";
     }
 
     /** @param list<array{0: string, 1: int, 2?: int, 3?: int, 4?: int}> $palavras */

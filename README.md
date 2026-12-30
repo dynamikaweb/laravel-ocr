@@ -3,7 +3,7 @@ dynamikasolucoesweb/laravel-ocr
 
 Texto de PDF para sistemas Laravel. O que já é texto no arquivo é lido direto; só as páginas que são imagem passam pelo [Tesseract](https://github.com/tesseract-ocr/tesseract). Tudo roda no próprio servidor: nenhum documento sai dele e não há chave nem custo por página.
 
-> **Versão inicial (0.x):** ainda pode mudar. Conferido com o Tesseract 5.5 e o Poppler 26.12 em páginas digitalizadas simuladas. Falta conferir com documentos de verdade e no servidor. A suíte usa respostas simuladas dos programas.
+> **Versão inicial (0.x):** ainda pode mudar. Conferido com o Tesseract 5.5 e o Poppler 26.12 em páginas digitalizadas simuladas, e com o Tesseract 5.3 em 7 diários oficiais de verdade (114 páginas). Falta conferir no servidor. A suíte usa respostas simuladas dos programas.
 
 Requer PHP 8.3+ e Laravel 12 ou 13. Tabelas, fila, telas e busca ficam no sistema.
 
@@ -66,11 +66,13 @@ php artisan vendor:publish --tag=ocr-config
 | `pontos` | 300 | Resolução da imagem, em pontos por polegada |
 | `maior_lado` | 5000 | Em pixels; folha grande, como planta, é lida com menos pontos |
 | `letras_que_bastam` | 50 | Página com menos letras que isso passa pelo OCR |
+| `letras_com_imagem` | 1000 | Página com imagem grande e menos letras que isso também passa pelo OCR |
+| `parte_da_folha` | 0.3 | Quanto da folha a imagem ocupa para ser grande, de 0 a 1 |
 | `confianca_minima` | 50 | Abaixo disso, o texto é descartado como `ILEGIVEL` |
 | `paginas_por_arquivo` | 300 | Máximo de páginas lidas por imagem em cada arquivo |
 | `tempo_por_pagina` | 60 | Em segundos, para cada programa |
 | `processadores` | 1 | Quantos o Tesseract pode ocupar |
-| `programas` | | Caminhos, também por `OCR_TESSERACT`, `OCR_PDFTOTEXT`, `OCR_PDFINFO` e `OCR_PDFTOPPM` |
+| `programas` | | Caminhos, também por `OCR_TESSERACT`, `OCR_PDFTOTEXT`, `OCR_PDFINFO`, `OCR_PDFTOPPM` e `OCR_PDFIMAGES` |
 
 ## O que saber
 
@@ -78,7 +80,8 @@ php artisan vendor:publish --tag=ocr-config
 - O texto lido tem os mesmos dados do documento. Sigilo, acesso e eliminação valem para ele também, e isso é com o sistema.
 - **A confiança mostra a qualidade.** Nos testes, página limpa ficou em 96, com quase todas as palavras certas, mesmo deitada ou de cabeça para baixo. Torta, suja ou de fax ficou entre 73 e 77, com cerca de um quarto das palavras erradas: serve para busca, não para copiar número nem valor.
 - Letra à mão não é lida com segurança.
-- Página digitalizada com um carimbo de texto longo por cima pode ser tomada por página de texto e não passar pelo OCR.
+- Página digitalizada com cabeçalho, rodapé ou carimbo em texto passa pelo OCR se a imagem for grande. O texto da imagem só substitui o do arquivo se trouxer pelo menos 20% mais letras.
+- Página digitalizada que já tem a camada de texto de outro OCR, com 1.000 letras ou mais, fica com o texto que veio no arquivo.
 - Arquivo com senha não é aberto.
 
 ## Testes

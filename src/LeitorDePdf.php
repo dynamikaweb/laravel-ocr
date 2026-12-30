@@ -13,6 +13,8 @@ class LeitorDePdf
 
     private const int PONTOS_POR_POLEGADA = 72;
 
+    private const float GANHO_SOBRE_O_TEXTO = 1.2;
+
     public function ocrDisponivel(): bool
     {
         $saida = $this->rodar([$this->programa('tesseract'), '--list-langs'], self::TEMPO_DO_POPPLER);
@@ -44,18 +46,20 @@ class LeitorDePdf
 
         $textos = array_map(TabelaDoTesseract::limpar(...), explode("\f", $saida->output()));
 
+        $imagens = null;
         $temOcr = null;
         $porImagem = 0;
         $paginas = [];
 
-        foreach ($medidas as $numero => $lado) {
+        foreach ($medidas as $numero => [$largura, $altura]) {
             $texto = $textos[$numero - 1] ?? '';
+            $letras = $this->letras($texto);
 
             $pagina = match (true) {
-                $this->bastaOTexto($texto) => new PaginaLida($numero, $texto, OrigemDoTexto::PDF),
+                $letras >= (int) config('ocr.letras_que_bastam') && ($letras >= (int) config('ocr.letras_com_imagem') || (($imagens ??= $this->areaDasImagens($caminho))[$numero] ?? 0.0) < (float) config('ocr.parte_da_folha') * $largura * $altura) => new PaginaLida($numero, $texto, OrigemDoTexto::PDF),
                 ! ($temOcr ??= $this->ocrDisponivel()) => $this->semOcr($numero, $texto, MotivoSemTexto::OCR_INDISPONIVEL),
                 ++$porImagem > (int) config('ocr.paginas_por_arquivo') => $this->semOcr($numero, $texto, MotivoSemTexto::PASSOU_DO_LIMITE),
-                default => $this->porImagem($caminho, $numero, $lado, $texto),
+                default => $this->porImagem($caminho, $numero, max($largura, $altura), $texto),
             };
 
             $paginas[] = $pagina;
@@ -92,7 +96,7 @@ class LeitorDePdf
         [$texto, $confianca] = TabelaDoTesseract::ler($leitura->output());
 
         return match (true) {
-            $texto === '', $textoDoPdf !== '' && $this->letras($texto) <= $this->letras($textoDoPdf) => $this->semOcr($numero, $textoDoPdf, MotivoSemTexto::EM_BRANCO),
+            $texto === '', $textoDoPdf !== '' && ! $this->trazMais($texto, $textoDoPdf) => $this->semOcr($numero, $textoDoPdf, MotivoSemTexto::EM_BRANCO),
             $confianca < (int) config('ocr.confianca_minima') => $this->semOcr($numero, $textoDoPdf, MotivoSemTexto::ILEGIVEL),
             default => new PaginaLida($numero, $texto, OrigemDoTexto::OCR, $confianca),
         };
@@ -103,9 +107,25 @@ class LeitorDePdf
         return $textoDoPdf === '' ? new PaginaLida($numero, motivo: $motivo) : new PaginaLida($numero, $textoDoPdf, OrigemDoTexto::PDF, motivo: $motivo === MotivoSemTexto::EM_BRANCO ? null : $motivo);
     }
 
-    private function bastaOTexto(string $texto): bool
+    private function trazMais(string $daImagem, string $doPdf): bool
     {
-        return $this->letras($texto) >= (int) config('ocr.letras_que_bastam');
+        $letras = $this->letras($doPdf);
+
+        return $this->letras($daImagem) > $letras * ($letras >= (int) config('ocr.letras_que_bastam') ? self::GANHO_SOBRE_O_TEXTO : 1);
+    }
+
+    /** @return array<int, float> */
+    private function areaDasImagens(string $caminho): array
+    {
+        $saida = $this->rodar([$this->programa('pdfimages'), '-list', $caminho], self::TEMPO_DO_POPPLER);
+        preg_match_all('/^\h*(\d+)\h+\d+\h+(?:image|stencil)\h+(\d+)\h+(\d+)\h.*\h(\d+)\h+(\d+)\h+\S+\h+\S+\h*$/m', $saida?->successful() ? $saida->output() : '', $imagens, PREG_SET_ORDER);
+        $areas = [];
+
+        foreach ($imagens as [, $pagina, $largura, $altura, $pontosX, $pontosY]) {
+            $areas[(int) $pagina] = ($areas[(int) $pagina] ?? 0.0) + $largura * $altura * self::PONTOS_POR_POLEGADA ** 2 / (max(1, (int) $pontosX) * max(1, (int) $pontosY));
+        }
+
+        return $areas;
     }
 
     private function letras(string $texto): int
@@ -113,12 +133,12 @@ class LeitorDePdf
         return (int) preg_match_all('/[\p{L}\d]/u', $texto);
     }
 
-    /** @return array<int, float> */
+    /** @return array<int, array{float, float}> */
     private function medidas(string $dados): array
     {
         preg_match_all('/^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+)/m', $dados, $paginas, PREG_SET_ORDER);
 
-        return array_combine(array_map(fn (array $p) => (int) $p[1], $paginas), array_map(fn (array $p) => max(1.0, (float) $p[2], (float) $p[3]), $paginas));
+        return array_combine(array_map(fn (array $p) => (int) $p[1], $paginas), array_map(fn (array $p) => [max(1.0, (float) $p[2]), max(1.0, (float) $p[3])], $paginas));
     }
 
     private function porQueNaoAbriu(?ProcessResult $dados): SituacaoDoPdf
@@ -133,7 +153,7 @@ class LeitorDePdf
 
     private function programa(string $nome): string
     {
-        return (string) config("ocr.programas.{$nome}");
+        return (string) (config("ocr.programas.{$nome}") ?: $nome);
     }
 
     /** @param list<string> $comando */
